@@ -1,9 +1,61 @@
 local Extensions = require("harpoon.extensions")
 local Logger = require("harpoon.logger")
 local Path = require("plenary.path")
+local path_sep = Path.path.sep
+local path_sep_byte = string.byte(path_sep)
+local double_sep = path_sep .. path_sep
+
 local function normalize_path(buf_name, root)
-    return Path:new(buf_name):make_relative(root)
+    if type(buf_name) ~= "string" or type(root) ~= "string" then
+        return Path:new(buf_name):make_relative(root)
+    end
+
+    local root_len = #root
+    local buf_len = #buf_name
+    if
+        root_len == 0
+        or root:byte(root_len) == path_sep_byte
+        or (buf_len > 0 and buf_name:byte(buf_len) == path_sep_byte)
+        or buf_name:find(double_sep, 1, true)
+        or root:find(double_sep, 1, true)
+    then
+        return Path:new(buf_name):make_relative(root)
+    end
+
+    if
+        path_sep ~= "/"
+        and (buf_name:find("://", 1, true) or root:find("://", 1, true))
+    then
+        return Path:new(buf_name):make_relative(root)
+    end
+
+    if buf_name == root then
+        return "."
+    end
+
+    if
+        buf_len > root_len + 1
+        and buf_name:byte(root_len + 1) == path_sep_byte
+        and buf_name:find(root, 1, true) == 1
+    then
+        return buf_name:sub(root_len + 2)
+    end
+
+    return buf_name
 end
+
+---@param list_item_a HarpoonListItem
+---@param list_item_b HarpoonListItem
+local function default_equals(list_item_a, list_item_b)
+    if list_item_a == nil and list_item_b == nil then
+        return true
+    elseif list_item_a == nil or list_item_b == nil then
+        return false
+    end
+
+    return list_item_a.value == list_item_b.value
+end
+
 local function to_exact_name(value)
     return "^" .. value .. "$"
 end
@@ -11,6 +63,8 @@ end
 local M = {}
 local DEFAULT_LIST = "__harpoon_files"
 M.DEFAULT_LIST = DEFAULT_LIST
+M.default_equals = default_equals
+M.normalize_path = normalize_path
 
 ---@alias HarpoonListItem {value: any, context: any}
 ---@alias HarpoonListFileItem {value: string, context: {row: number, col: number}}
@@ -171,15 +225,7 @@ function M.get_default_config()
 
             ---@param list_item_a HarpoonListItem
             ---@param list_item_b HarpoonListItem
-            equals = function(list_item_a, list_item_b)
-                if list_item_a == nil and list_item_b == nil then
-                    return true
-                elseif list_item_a == nil or list_item_b == nil then
-                    return false
-                end
-
-                return list_item_a.value == list_item_b.value
-            end,
+            equals = default_equals,
 
             get_root_dir = function()
                 return vim.loop.cwd()
@@ -228,22 +274,27 @@ function M.get_default_config()
                 if item then
                     local pos = vim.api.nvim_win_get_cursor(0)
 
-                    Logger:log(
-                        "config_default#BufLeave updating position",
-                        bufnr,
-                        bufname,
-                        item,
-                        "to position",
-                        pos
-                    )
+                    if
+                        item.context.row ~= pos[1]
+                        or item.context.col ~= pos[2]
+                    then
+                        Logger:log(
+                            "config_default#BufLeave updating position",
+                            bufnr,
+                            bufname,
+                            item,
+                            "to position",
+                            pos
+                        )
 
-                    item.context.row = pos[1]
-                    item.context.col = pos[2]
+                        item.context.row = pos[1]
+                        item.context.col = pos[2]
 
-                    Extensions.extensions:emit(
-                        Extensions.event_names.POSITION_UPDATED,
-                        item
-                    )
+                        Extensions.extensions:emit(
+                            Extensions.event_names.POSITION_UPDATED,
+                            item
+                        )
+                    end
                 end
             end,
 

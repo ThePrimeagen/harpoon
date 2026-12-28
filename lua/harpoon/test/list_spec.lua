@@ -1,5 +1,6 @@
 local List = require("harpoon.list")
 local Config = require("harpoon.config")
+local utils = require("harpoon.utils")
 local eq = assert.are.same
 
 describe("list", function()
@@ -327,5 +328,83 @@ describe("list", function()
             nil,
             { value = "threethree" },
         }, list.items)
+    end)
+
+    it("resolve_displayed edge cases and custom equals", function()
+        local config = Config.merge_config()
+        local c = Config.get_config(config, "foo")
+        local first_a = { value = "a", context = { row = 10, col = 1 } }
+        local second_a = { value = "a", context = { row = 20, col = 2 } }
+        local item_b = { value = "b", context = { row = 5, col = 3 } }
+        local list = List:new(c, "foo", {
+            first_a,
+            item_b,
+            nil,
+            second_a,
+        })
+
+        list:resolve_displayed({
+            "b",
+            " \t ",
+            "a",
+            "a",
+            "new_file",
+        }, 5)
+
+        eq(5, list:length())
+        eq({
+            item_b,
+            nil,
+            first_a,
+            nil,
+            { value = "new_file", context = { row = 1, col = 0 } },
+        }, list.items)
+        assert.are.equal(first_a, list.items[3])
+
+        local custom_cfg = Config.merge_config({
+            ci = {
+                equals = function(a, b)
+                    if a == nil and b == nil then
+                        return true
+                    elseif a == nil or b == nil then
+                        return false
+                    end
+                    return string.lower(a.value) == string.lower(b.value)
+                end,
+            },
+        })
+        local ci_c = Config.get_config(custom_cfg, "ci")
+        local upper_a = { value = "Alpha", context = { row = 1, col = 0 } }
+        local lower_a = { value = "alpha", context = { row = 2, col = 0 } }
+        local ci_list = List:new(ci_c, "ci", { upper_a, lower_a })
+
+        ci_list:resolve_displayed({ "Alpha", "alpha" }, 2)
+        eq(2, ci_list:length())
+        eq({ upper_a, nil }, ci_list.items)
+    end)
+
+    it("get_by_value with sparse holes", function()
+        local config = Config.merge_config()
+        local c = Config.get_config(config, "foo")
+        local item_b = { value = "b", context = { row = 2, col = 0 } }
+        local list = List:new(c, "foo", {
+            nil,
+            item_b,
+            nil,
+            { value = "b", context = { row = 9, col = 0 } },
+        })
+
+        local got, idx = list:get_by_value("b")
+        assert.are.equal(item_b, got)
+        eq(2, idx)
+        eq(nil, list:get_by_value("missing"))
+    end)
+
+    it("utils.is_white_space", function()
+        eq(true, utils.is_white_space(""))
+        eq(true, utils.is_white_space("   "))
+        eq(true, utils.is_white_space(" \t\r\n "))
+        eq(false, utils.is_white_space("a"))
+        eq(false, utils.is_white_space("  a  "))
     end)
 end)

@@ -8,6 +8,7 @@ local Extensions = require("harpoon.extensions")
 local Config = require("harpoon.config")
 local Data = require("harpoon.data")
 local List = require("harpoon.list")
+local Path = require("plenary.path")
 
 local eq = assert.are.same
 local config = Config.get_default_config()
@@ -226,5 +227,109 @@ describe("harpoon", function()
 
         eq(true, list_created)
         eq(Config.DEFAULT_LIST, list_name)
+    end)
+
+    it(
+        "BufLeave skips POSITION_UPDATED and sync when cursor is unchanged",
+        function()
+            local file_name = "/tmp/harpoon-test-unchanged"
+            local target_buf = utils.create_file(file_name, {
+                "foo",
+                "bar",
+                "baz",
+                "qux",
+            }, 2, 1)
+
+            harpoon:setup()
+            harpoon:list():add()
+            local other_buf = utils.create_file("/tmp/other-file-2", {
+                "foo",
+                "bar",
+            }, 1, 0)
+
+            local pos_events = 0
+            local sync_calls = 0
+            local orig_sync = harpoon.data.sync
+            harpoon.data.sync = function(self)
+                sync_calls = sync_calls + 1
+                return orig_sync(self)
+            end
+            harpoon:extend({
+                [Extensions.event_names.POSITION_UPDATED] = function()
+                    pos_events = pos_events + 1
+                end,
+            })
+
+            vim.api.nvim_set_current_buf(target_buf)
+            vim.api.nvim_win_set_cursor(0, { 2, 1 })
+            vim.api.nvim_set_current_buf(other_buf)
+            eq(0, pos_events)
+            eq(0, sync_calls)
+
+            vim.api.nvim_set_current_buf(target_buf)
+            vim.api.nvim_win_set_cursor(0, { 3, 1 })
+            vim.api.nvim_set_current_buf(other_buf)
+            eq(1, pos_events)
+            eq(1, sync_calls)
+
+            vim.api.nvim_set_current_buf(target_buf)
+            vim.api.nvim_win_set_cursor(0, { 3, 2 })
+            vim.api.nvim_set_current_buf(other_buf)
+            eq(2, pos_events)
+            eq(2, sync_calls)
+            eq({ row = 3, col = 2 }, harpoon:list().items[1].context)
+        end
+    )
+
+    it("VimLeavePre syncs once across multiple lists", function()
+        local hook_calls = 0
+        harpoon:setup({
+            default = {
+                VimLeavePre = function()
+                    hook_calls = hook_calls + 1
+                end,
+            },
+        })
+        harpoon:list("one")
+        harpoon:list("two")
+        harpoon:list("three")
+
+        local sync_calls = 0
+        local orig_sync = harpoon.data.sync
+        harpoon.data.sync = function(self)
+            sync_calls = sync_calls + 1
+            return orig_sync(self)
+        end
+
+        vim.api.nvim_exec_autocmds("VimLeavePre", {
+            group = require("harpoon.autocmd"),
+        })
+
+        eq(3, hook_calls)
+        eq(1, sync_calls)
+    end)
+
+    it("normalize_path matches plenary make_relative", function()
+        local cases = {
+            { "/home/user/proj/lua/a.lua", "/home/user/proj" },
+            { "/home/user/proj/a.lua", "/home/user/proj" },
+            { "/home/user/proj", "/home/user/proj" },
+            { "/home/user/proj/", "/home/user/proj" },
+            { "/home/user/proj/a.lua", "/home/user/proj/" },
+            { "/home/user/proj//lua/a.lua", "/home/user/proj" },
+            { "/home/user/proj_other/a.lua", "/home/user/proj" },
+            { "/tmp/external.lua", "/home/user/proj" },
+            { "", "/home/user/proj" },
+            { "/etc/hosts", "/" },
+            { "oil:///home/user/proj/a.lua", "/home/user/proj" },
+            { "lua/harpoon/list.lua", "/home/user/proj" },
+        }
+
+        for _, case in ipairs(cases) do
+            local buf_name, root = case[1], case[2]
+            local expected = Path:new(buf_name):make_relative(root)
+            local got = Config.normalize_path(buf_name, root)
+            eq(expected, got)
+        end
     end)
 end)

@@ -1,6 +1,7 @@
 local Logger = require("harpoon.logger")
 local utils = require("harpoon.utils")
 local Extensions = require("harpoon.extensions")
+local Config = require("harpoon.config")
 
 local function guess_length(arr)
     local last_known = #arr
@@ -225,21 +226,15 @@ function HarpoonList:get(index)
 end
 
 function HarpoonList:get_by_value(value)
-    local index = index_of(self.items, self._length, value, {
-        equals = function(element, item)
-            if item == nil then
-                return false
-            end
-            return element == item.value
-        end,
-    })
-    if index == -1 then
-        return nil
+    for i = 1, self._length do
+        local item = self.items[i]
+        if item ~= nil and item.value == value then
+            return item, i
+        end
     end
-    return self.items[index], index
+    return nil
 end
 
---- much inefficiencies.  dun care
 ---@param displayed string[]
 ---@param length number
 function HarpoonList:resolve_displayed(displayed, length)
@@ -247,33 +242,111 @@ function HarpoonList:resolve_displayed(displayed, length)
 
     local list_displayed = self:display()
 
+    local displayed_set = {}
+    local displayed_has_nil = false
+    for i = 1, self._length do
+        local d = displayed[i]
+        if d == nil then
+            displayed_has_nil = true
+        elseif d == d then
+            displayed_set[d] = true
+        end
+    end
+
     local change = 0
     for i = 1, self._length do
         local v = self.items[i]
-        local index = index_of(displayed, self._length, v)
-        if index == -1 then
+        if v == nil then
+            if not displayed_has_nil then
+                change = change + 1
+            end
+        elseif not displayed_set[v] then
             change = change + 1
         end
     end
 
+    local first_displayed = {}
+    for i = 1, self._length do
+        local d = list_displayed[i]
+        if d ~= nil and d == d and first_displayed[d] == nil then
+            first_displayed[d] = i
+        end
+    end
+
+    local equals = self.config and self.config.equals
+    local use_default_equals = equals == Config.default_equals
+    local use_ref_equals = equals == nil
+    local seen = {}
+    local seen_nil_value = false
+
     for i = 1, length do
         local v = displayed[i]
-        local index = index_of(list_displayed, self._length, v)
         if utils.is_white_space(v) then
             new_list[i] = nil
-        elseif index == -1 then
-            new_list[i] = self.config.create_list_item(self.config, v)
-            change = change + 1
         else
-            local index_in_new_list =
-                index_of(new_list, length, self.items[index], self.config)
-
-            if index_in_new_list == -1 then
-                new_list[i] = self.items[index]
-            end
-
-            if index ~= i then
+            local index = first_displayed[v]
+            if index == nil then
+                local created = self.config.create_list_item(self.config, v)
+                new_list[i] = created
+                if created ~= nil then
+                    if use_default_equals then
+                        local val = created.value
+                        if val == nil then
+                            seen_nil_value = true
+                        elseif val == val then
+                            seen[val] = true
+                        end
+                    elseif use_ref_equals and created == created then
+                        seen[created] = true
+                    end
+                end
                 change = change + 1
+            else
+                local item = self.items[index]
+                if use_default_equals then
+                    if item ~= nil then
+                        local val = item.value
+                        if val == nil then
+                            if not seen_nil_value then
+                                new_list[i] = item
+                                seen_nil_value = true
+                            end
+                        elseif val == val then
+                            if not seen[val] then
+                                new_list[i] = item
+                                seen[val] = true
+                            end
+                        elseif
+                            index_of(new_list, length, item, self.config) == -1
+                        then
+                            new_list[i] = item
+                        end
+                    end
+                elseif use_ref_equals then
+                    if item ~= nil then
+                        if item == item then
+                            if not seen[item] then
+                                new_list[i] = item
+                                seen[item] = true
+                            end
+                        elseif
+                            index_of(new_list, length, item, self.config) == -1
+                        then
+                            new_list[i] = item
+                        end
+                    end
+                else
+                    local index_in_new_list =
+                        index_of(new_list, length, item, self.config)
+
+                    if index_in_new_list == -1 then
+                        new_list[i] = item
+                    end
+                end
+
+                if index ~= i then
+                    change = change + 1
+                end
             end
         end
     end
