@@ -157,16 +157,18 @@ function Harpoon.setup(self, partial_config)
             group = HarpoonGroup,
             pattern = "*",
             callback = function(ev)
+                local has_lists = false
                 self:_for_each_list(function(list, config)
+                    has_lists = true
                     local fn = config[ev.event]
                     if fn ~= nil then
                         fn(ev, list)
                     end
-
-                    if ev.event == "VimLeavePre" then
-                        self:sync()
-                    end
                 end)
+
+                if ev.event == "VimLeavePre" and has_lists then
+                    self:sync()
+                end
             end,
         })
 
